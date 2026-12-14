@@ -1,0 +1,15 @@
+# "local" is what LibreChat asks for. Add commercial models below it to route some work to them
+# through the same endpoint (keys come from .env).
+model_list:
+  - model_name: local
+    litellm_params:
+      model: openai/local
+      api_base: http://llama:8080/v1
+      api_key: none
+  # - model_name: claude-sonnet
+  #   litellm_params:
+  #     model: anthropic/claude-sonnet-5-5
+  #     api_key: os.environ/ANTHROPIC_API_KEY
+
+litellm_settings:
+  drop_params: true

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Writes .env from .env.example with fresh random secrets. Safe to run again: an existing .env is kept.
+set -e
+cd "$(dirname "$0")"
+if [ -f .env ]; then echo ".env already exists, leaving it alone"; exit 0; fi
+hex() { openssl rand -hex "$1"; }
+sed -e "s/^LITELLM_MASTER_KEY=$/LITELLM_MASTER_KEY=sk-$(hex 24)/" \
+    -e "s/^JWT_SECRET=$/JWT_SECRET=$(hex 32)/" \
+    -e "s/^JWT_REFRESH_SECRET=$/JWT_REFRESH_SECRET=$(hex 32)/" \
+    -e "s/^CREDS_KEY=$/CREDS_KEY=$(hex 32)/" \
+    -e "s/^CREDS_IV=$/CREDS_IV=$(hex 16)/" \
+    -e "s/^MEILI_MASTER_KEY=$/MEILI_MASTER_KEY=$(hex 16)/" \
+    -e "s/^OPENID_SESSION_SECRET=$/OPENID_SESSION_SECRET=$(hex 32)/" \
+    .env.example > .env
+echo "Wrote .env. Set your tools' URLs in it, then: docker compose up -d"

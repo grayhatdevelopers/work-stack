@@ -1,0 +1,18 @@
+#!/bin/sh
+# Loads the paper's agents (Outline, Plane, ERPNext and the router) into a running stack and makes the
+# router the "Work assistant" everyone lands on. Run it once after creating the admin account; running it
+# again updates the agents in place.
+set -e
+cd "$(dirname "$0")/.."
+if [ -z "$ADMIN_EMAIL" ]; then printf 'LibreChat admin email: '; read -r ADMIN_EMAIL; fi
+if [ -z "$ADMIN_PASSWORD" ]; then
+  printf 'Password: '; stty -echo; read -r ADMIN_PASSWORD; stty echo; echo
+fi
+router=$(docker compose exec -T -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  librechat node /work-stack/agents/import.mjs)
+# Point the default model spec at the router agent.
+sed -i -e 's/^        endpoint: "Local"$/        endpoint: "agents"/' \
+       -e "s/^        model: \"local\"\$/        agent_id: \"$router\"/" \
+       -e "s/^        agent_id: \"agent_[^\"]*\"\$/        agent_id: \"$router\"/" librechat.yaml
+docker compose restart librechat >/dev/null
+echo "Done. Everyone now lands on the router agent ($router)."

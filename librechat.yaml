@@ -1,0 +1,99 @@
+# The central configuration that "version 2" in the paper refers to: every user gets the local model and the
+# Outline, Plane and ERPNext connectors without setting anything up. Each person still signs in to each tool as
+# themselves, so the model only sees what that person can see.
+# Reference: https://www.librechat.ai/docs/configuration/librechat_yaml
+version: 1.3.5
+cache: true
+
+endpoints:
+  agents:
+    recursionLimit: 150
+    maxRecursionLimit: 150
+  custom:
+    - name: "Local"
+      apiKey: "${LITELLM_MASTER_KEY}"
+      baseURL: "http://litellm:4000/v1"
+      models:
+        default: ["local"]
+        fetch: false
+      titleConvo: true
+      titleModel: "current_model"
+      modelDisplayLabel: "Local Gemma"
+
+mcpSettings:
+  # LibreChat blocks MCP servers on private addresses. The Plane connector runs in this compose file, so it is
+  # let through here. Add your own tools' host:port too if they sit on a private network.
+  allowedAddresses:
+    - "plane-mcp:8211"
+
+mcpServers:
+  outline:
+    title: "Outline"
+    type: streamable-http
+    # Outline 1.x has a built-in MCP server; each user approves access with Outline's own OAuth screen.
+    url: "${OUTLINE_URL}/mcp"
+    requiresOAuth: true
+    timeout: 60000
+    serverInstructions: true
+    startup: false
+
+  plane:
+    title: "Plane"
+    type: streamable-http
+    url: "http://plane-mcp:8211/http/api-key/mcp"
+    # Each user pastes their own Plane personal access token once; LibreChat stores it encrypted per user.
+    customUserVars:
+      PLANE_API_KEY:
+        title: "Plane API key"
+        description: "Plane > Profile settings > Personal access tokens"
+        sensitive: true
+    headers:
+      x-api-key: "{{PLANE_API_KEY}}"
+      x-workspace-slug: "${PLANE_WORKSPACE_SLUG}"
+    startup: false
+
+  erpnext:
+    title: "ERPNext"
+    type: streamable-http
+    # The Frappe Assistant Core app (https://github.com/buildswithpaul/Frappe_Assistant_Core) serves this endpoint.
+    url: "${ERPNEXT_URL}/api/method/frappe_assistant_core.api.fac_endpoint.handle_mcp"
+    timeout: 90000
+    initTimeout: 60000
+    oauth:
+      authorization_url: "${ERPNEXT_URL}/api/method/frappe.integrations.oauth2.authorize"
+      token_url: "${ERPNEXT_URL}/api/method/frappe.integrations.oauth2.get_token"
+      client_id: "${ERPNEXT_OAUTH_CLIENT_ID}"
+      client_secret: "${ERPNEXT_OAUTH_CLIENT_SECRET}"
+      scope: "all openid"
+    startup: false
+
+  time:
+    title: "Time"
+    # The agents call this for "today" and relative dates.
+    command: "uvx"
+    args: ["mcp-server-time==2026.12.5", "--local-timezone=${TZ}"]
+
+# What everyone lands on. Until ./agents/import runs it is the local model with the connectors attached;
+# the import points it at the router agent instead.
+modelSpecs:
+  prioritize: true
+  list:
+    - name: "work-assistant"
+      label: "Work assistant"
+      description: "Local Gemma with Outline, Plane and ERPNext"
+      default: true
+      mcpServers: ["outline", "plane", "erpnext", "time"]
+      preset:
+        endpoint: "Local"
+        model: "local"
+
+interface:
+  endpointsMenu: false
+  mcpServers:
+    use: true
+    create: false
+    share: true
+  agents:
+    use: true
+    create: true
+    share: true

@@ -1,0 +1,175 @@
+name: work-stack
+
+services:
+  # Local model: Gemma 4 12B on one 16 GB NVIDIA GPU. The first start downloads about 10 GB.
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.1.1
+    restart: unless-stopped
+    command:
+      - -hf
+      - ${LLAMA_MODEL:-unsloth/gemma-4-12b-it-GGUF:UD-Q6_K_XL}
+      - --alias
+      - local
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - ${LLAMA_CTX_SIZE:-240000}
+      - --n-gpu-layers
+      - "999"
+      - --cache-type-k
+      - q4_0
+      - --cache-type-v
+      - q4_0
+      - --flash-attn
+      - "on"
+      - --parallel
+      - "3"
+      - --jinja
+    volumes:
+      - models:/root/.cache/llama.cpp
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              capabilities: [gpu]
+              count: all
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 15m
+
+  # One OpenAI-compatible endpoint in front of the local model (and any commercial ones in litellm.yaml).
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.113.4
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./litellm.yaml:/app/config.yaml:ro
+    depends_on:
+      llama:
+        condition: service_healthy
+
+  librechat:
+    image: ghcr.io/danny-avila/librechat:v0.8.7
+    restart: unless-stopped
+    ports:
+      - "${LIBRECHAT_BIND:-127.0.0.1}:3080:3080"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3080"
+      DOMAIN_CLIENT: ${LIBRECHAT_URL:-http://localhost:3080}
+      DOMAIN_SERVER: ${LIBRECHAT_URL:-http://localhost:3080}
+      MONGO_URI: mongodb://mongodb:27017/librechat
+      MEILI_HOST: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      CREDS_KEY: ${CREDS_KEY}
+      CREDS_IV: ${CREDS_IV}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      ALLOW_EMAIL_LOGIN: "true"
+      ALLOW_UNVERIFIED_EMAIL_LOGIN: "true"
+      NO_INDEX: "true"
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      # A tool left empty in .env points at a name that never resolves, so LibreChat still starts.
+      OUTLINE_URL: ${OUTLINE_URL:-http://outline.invalid}
+      ERPNEXT_URL: ${ERPNEXT_URL:-http://erpnext.invalid}
+      ERPNEXT_OAUTH_CLIENT_ID: ${ERPNEXT_OAUTH_CLIENT_ID:-}
+      ERPNEXT_OAUTH_CLIENT_SECRET: ${ERPNEXT_OAUTH_CLIENT_SECRET:-}
+      PLANE_URL: ${PLANE_URL:-}
+      PLANE_WORKSPACE_SLUG: ${PLANE_WORKSPACE_SLUG:-}
+      TZ: ${TZ:-UTC}
+      # Single sign-on through Authentik or any OpenID Connect provider. Leave empty for email login.
+      ALLOW_SOCIAL_LOGIN: ${ALLOW_SOCIAL_LOGIN:-false}
+      ALLOW_SOCIAL_REGISTRATION: ${ALLOW_SOCIAL_LOGIN:-false}
+      OPENID_ISSUER: ${OPENID_ISSUER:-}
+      OPENID_CLIENT_ID: ${OPENID_CLIENT_ID:-}
+      OPENID_CLIENT_SECRET: ${OPENID_CLIENT_SECRET:-}
+      OPENID_SESSION_SECRET: ${OPENID_SESSION_SECRET:-}
+      OPENID_CALLBACK_URL: /oauth/openid/callback
+      OPENID_SCOPE: openid profile email
+      OPENID_BUTTON_LABEL: ${OPENID_BUTTON_LABEL:-Sign in with Authentik}
+    volumes:
+      - ./librechat.yaml:/app/librechat.yaml:ro
+      - ./agents:/work-stack/agents:ro
+      - librechat-uploads:/app/uploads
+      - librechat-images:/app/client/public/images
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+
+  mongodb:
+    image: mongo:8.0.17
+    restart: unless-stopped
+    command: mongod --noauth
+    volumes:
+      - mongodb:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.35.1
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_ENV: production
+    volumes:
+      - meilisearch:/meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # Plane's MCP server, built from a fork that works with self-hosted Plane. Each user's own Plane key reaches it
+  # per request.
+  plane-mcp:
+    build:
+      context: https://github.com/SohaibBazaz/plane-mcp-server.git#44077b90ada1555a15474be717e6597136a8e3f2
+    restart: unless-stopped
+    profiles: [plane]
+    environment:
+      PLANE_BASE_URL: ${PLANE_URL:-}
+      # Only the API-key transport is used; the server refuses to start without some OAuth values.
+      PLANE_OAUTH_PROVIDER_CLIENT_ID: unused
+      PLANE_OAUTH_PROVIDER_CLIENT_SECRET: unused
+      PLANE_OAUTH_PROVIDER_BASE_URL: http://localhost:8211
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+    depends_on:
+      valkey:
+        condition: service_healthy
+
+  valkey:
+    image: valkey/valkey:8.1.4-alpine
+    restart: unless-stopped
+    profiles: [plane]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  models:
+  mongodb:
+  meilisearch:
+  librechat-uploads:
+  librechat-images:
