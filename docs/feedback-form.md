@@ -120,4 +120,7 @@ Participants who had never used it went straight to [If you haven't used it](#if
 ## If you haven't used it
 
 32. Why haven't you been using the assistant? *(pick all)*
+    I didn't know it was available · Setup or login was too difficult · I tried it and it didn't work · It was too
+    slow · I don't trust the results · I prefer other AI tools (ChatGPT, Claude, etc.) · It doesn't connect to the
+    tools I use · It doesn't fit my work · Other
 33. What would make you start using it? *(free text)*
