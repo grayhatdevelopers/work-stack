@@ -27,6 +27,8 @@ themselves, so the model only sees what that person can see.
 | Version 2: LibreChat with the tool connections preconfigured | `librechat.yaml` |
 | Tool-specific agents and the routing agent | `agents/` |
 | Local model on llama.cpp behind LiteLLM | `docker-compose.yml`, `litellm.yaml` |
+| Interview questions, both rounds | [`docs/interview-guide.md`](docs/interview-guide.md) |
+| Feedback questionnaire, both rounds | [`docs/feedback-form.md`](docs/feedback-form.md) |
 
 Outline, Plane and ERPNext are not included; install them with their own guides or use ones you already run.
 
